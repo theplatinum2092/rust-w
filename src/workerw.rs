@@ -81,8 +81,8 @@ unsafe extern "system" fn enum_find_workerw(hwnd: HWND, lparam: LPARAM) -> windo
     use windows::Win32::Foundation::BOOL;
 
     let shell_view = FindWindowExW(
-        Some(hwnd),
-        None,
+        hwnd,
+        HWND::default(),
         windows::core::w!("SHELLDLL_DefView"),
         PCWSTR::null(),
     );
@@ -92,8 +92,8 @@ unsafe extern "system" fn enum_find_workerw(hwnd: HWND, lparam: LPARAM) -> windo
             // one, not a child of it — find it as a sibling via FindWindowEx
             // starting the search after `hwnd`.
             if let Ok(worker) = FindWindowExW(
-                None,
-                Some(hwnd),
+                HWND::default(),
+                hwnd,
                 windows::core::w!("WorkerW"),
                 PCWSTR::null(),
             ) {
@@ -139,9 +139,9 @@ fn create_host_window(worker: HWND) -> Result<HWND> {
             0,
             width,
             height,
-            Some(worker),
+            worker,
             None,
-            Some(hinstance),
+            hinstance,
             None,
         )?;
 
@@ -151,7 +151,7 @@ fn create_host_window(worker: HWND) -> Result<HWND> {
 
         // Re-parent explicitly in case WS_CHILD creation didn't fully attach
         // (some Explorer builds need this second nudge).
-        let _ = SetParent(hwnd, Some(worker));
+        let _ = SetParent(hwnd, worker);
         let _ = ShowWindow(hwnd, SW_SHOW);
 
         Ok(hwnd)
