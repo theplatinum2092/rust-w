@@ -19,14 +19,23 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc
 
-      - name: Install Rust GNU target
-        shell: msys2 {0}
+      - name: Setup Rust GNU toolchain and paths
+        shell: pwsh
         run: |
-          rustup toolchain install stable-x86_64-pc-windows-gnu
-          rustup default stable-x86_64-pc-windows-gnu
+          $cargoBin = "$env:USERPROFILE\.cargo\bin"
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "$env:TEMP\rustup-init.exe"
+            & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable-x86_64-pc-windows-gnu --profile minimal
+          } else {
+            & "$cargoBin\rustup.exe" toolchain install stable-x86_64-pc-windows-gnu
+            & "$cargoBin\rustup.exe" default stable-x86_64-pc-windows-gnu
+          }
+          "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Build release binary
-        shell: msys2 {0}
+        env:
+          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib -L native=C:\msys64\ucrt64\bin
         run: cargo build --release
 
       - name: Upload EXE artifact
