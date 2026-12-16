@@ -38,6 +38,21 @@ jobs:
           test -f /ucrt64/lib/libmpv.dll.a
           test -f /ucrt64/bin/libmpv-2.dll
 
+          # pacman can materialize some files as MSYS-style "fake symlinks"
+          # (plain placeholder files) when the runner lacks native
+          # symlink privilege — bash's `test -f` above is satisfied by
+          # that placeholder, but the *native* Windows linker (not an
+          # MSYS program) can't resolve it at that path. Force both files
+          # to be real, dereferenced copies so the native linker sees
+          # actual file content, not a placeholder.
+          cp -L /ucrt64/lib/libmpv.dll.a /tmp/libmpv.dll.a && mv -f /tmp/libmpv.dll.a /ucrt64/lib/libmpv.dll.a
+          cp -L /ucrt64/bin/libmpv-2.dll /tmp/libmpv-2.dll && mv -f /tmp/libmpv-2.dll /ucrt64/bin/libmpv-2.dll
+
+          # Sanity-check: a real import library is at least a few KB, not
+          # a tiny placeholder — fail loudly here if that's not the case.
+          ls -la /ucrt64/lib/libmpv.dll.a
+          test $(stat -c%s /ucrt64/lib/libmpv.dll.a) -gt 1024
+
       # Put ucrt64/bin on PATH for the *rest of the job* (plain pwsh steps),
       # so both the linker (-L sibling of bin) and the eventual exe can
       # find mpv.
