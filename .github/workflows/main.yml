@@ -17,7 +17,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-toolchain
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkg-config
 
       - name: Install Rust GNU target
         run: |
@@ -26,6 +26,9 @@ jobs:
           echo "C:\msys64\ucrt64\bin" >> $GITHUB_PATH
 
       - name: Build release binary
+        env:
+          PKG_CONFIG_PATH: C:\msys64\ucrt64\lib\pkgconfig
+          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib -L native=C:\msys64\ucrt64\bin
         run: cargo build --release
 
       - name: Upload EXE artifact
