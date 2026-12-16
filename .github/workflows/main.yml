@@ -19,20 +19,38 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-tools-git
 
-      - name: Search mpv files and prepare import lib
+      - name: Prepare mpv library and Rust GNU toolchain
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path "C:\mpv-link" | Out-Null
+
           $allMpv = Get-ChildItem C:\msys64 -Recurse -Filter "*mpv*" -ErrorAction SilentlyContinue
-          Write-Host "--- Found mpv items in C:\msys64 ---"
-          $allMpv | ForEach-Object { Write-Host $_.FullName }
+          Write-Host "MSYS2 mpv matches: $($allMpv.Count)"
+          $allMpv | Select-Object -First 20 FullName
 
           $mpvDll = $allMpv | Where-Object { -not $_.PSIsContainer -and $_.Extension -eq ".dll" } | Select-Object -First 1
           $mpvLib = $allMpv | Where-Object { -not $_.PSIsContainer -and ($_.Name -like "libmpv*.a" -or $_.Name -like "mpv*.lib") } | Select-Object -First 1
 
-          New-Item -ItemType Directory -Force -Path "C:\mpv-link" | Out-Null
+          if (-not $mpvDll) {
+            Write-Host "Downloading official mpv dev/shared build for Windows x86_64..."
+            $zipPath = "$env:TEMP\mpv-dev.7z"
+            $extractDir = "$env:TEMP\mpv-extracted"
+            New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+
+            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases" -Headers @{ "User-Agent" = "GitHub-Actions" }
+            $asset = $releases | ForEach-Object { $_.assets } | Where-Object { $_.name -match "mpv-dev-x86_64-.*\.7z$" } | Select-Object -First 1
+            if ($asset) {
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zipPath
+              & "C:\msys64\usr\bin\7z.exe" x $zipPath "-o$extractDir" -y | Out-Null
+            }
+
+            $mpvDll = Get-ChildItem $extractDir -Recurse -Filter "*mpv*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $mpvLib = Get-ChildItem $extractDir -Recurse -Filter "*mpv*.a" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+
           if ($mpvDll) {
             Copy-Item $mpvDll.FullName "C:\mpv-link\$($mpvDll.Name)" -Force
-            if (-not $mpvLib) {
+            if (-not $mpvLib -and (Test-Path "C:\msys64\ucrt64\bin\gendef.exe") -and (Test-Path "C:\msys64\ucrt64\bin\dlltool.exe")) {
               Push-Location "C:\mpv-link"
               & "C:\msys64\ucrt64\bin\gendef.exe" $mpvDll.FullName
               $defName = [System.IO.Path]::GetFileNameWithoutExtension($mpvDll.Name) + ".def"
@@ -42,9 +60,12 @@ jobs:
               Pop-Location
             }
           }
+
           if ($mpvLib) {
             Copy-Item $mpvLib.FullName "C:\mpv-link\libmpv.dll.a" -Force
           }
+
+          Get-ChildItem "C:\mpv-link" | Select-Object Name, Length
 
           $cargoBin = "$env:USERPROFILE\.cargo\bin"
           if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
@@ -72,4 +93,3 @@ jobs:
             target/release/rust_w.exe
             target/release/rust-w.exe
             C:/mpv-link/*.dll
-            C:/msys64/ucrt64/bin/libmpv*.dll
