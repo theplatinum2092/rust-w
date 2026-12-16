@@ -4,7 +4,7 @@
 //! that's also *why* mpv was chosen over hand-rolling a decoder/renderer:
 //! it gives us a mature, low-overhead pipeline for free.
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Result};
 use libmpv2::Mpv;
 use windows::Win32::Foundation::HWND;
 
@@ -35,7 +35,7 @@ impl Player {
             init.set_property("mute", false)?;
             Ok(())
         })
-        .context("initializing mpv core")?;
+        .map_err(|e| anyhow!("initializing mpv core: {e:?}"))?;
 
         Ok(Self { mpv })
     }
@@ -48,35 +48,45 @@ impl Player {
         if let Some(audio) = audio_path {
             self.mpv
                 .set_property("audio-file", audio)
-                .context("attaching external audio file")?;
+                .map_err(|e| anyhow!("attaching external audio file: {e:?}"))?;
         } else {
             let _ = self.mpv.set_property("audio-file", "");
         }
 
         self.mpv
             .command("loadfile", &[wallpaper_path, "replace"])
-            .context("loading wallpaper media")?;
-        self.mpv.set_property("pause", false)?;
+            .map_err(|e| anyhow!("loading wallpaper media: {e:?}"))?;
+        self.mpv
+            .set_property("pause", false)
+            .map_err(|e| anyhow!("unpausing after load: {e:?}"))?;
         Ok(())
     }
 
     pub fn pause(&self) -> Result<()> {
-        self.mpv.set_property("pause", true)?;
+        self.mpv
+            .set_property("pause", true)
+            .map_err(|e| anyhow!("pausing playback: {e:?}"))?;
         Ok(())
     }
 
     pub fn resume(&self) -> Result<()> {
-        self.mpv.set_property("pause", false)?;
+        self.mpv
+            .set_property("pause", false)
+            .map_err(|e| anyhow!("resuming playback: {e:?}"))?;
         Ok(())
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
-        self.mpv.set_property("mute", muted)?;
+        self.mpv
+            .set_property("mute", muted)
+            .map_err(|e| anyhow!("setting mute state: {e:?}"))?;
         Ok(())
     }
 
     pub fn set_volume(&self, volume: i64) -> Result<()> {
-        self.mpv.set_property("volume", volume.clamp(0, 100))?;
+        self.mpv
+            .set_property("volume", volume.clamp(0, 100))
+            .map_err(|e| anyhow!("setting volume: {e:?}"))?;
         Ok(())
     }
 
