@@ -17,18 +17,16 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-toolchain mingw-w64-ucrt-x86_64-pkg-config
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc
 
       - name: Install Rust GNU target
+        shell: msys2 {0}
         run: |
           rustup toolchain install stable-x86_64-pc-windows-gnu
           rustup default stable-x86_64-pc-windows-gnu
-          echo "C:\msys64\ucrt64\bin" >> $GITHUB_PATH
 
       - name: Build release binary
-        env:
-          PKG_CONFIG_PATH: C:\msys64\ucrt64\lib\pkgconfig
-          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib -L native=C:\msys64\ucrt64\bin
+        shell: msys2 {0}
         run: cargo build --release
 
       - name: Upload EXE artifact
@@ -36,5 +34,6 @@ jobs:
         with:
           name: rust-w-windows
           path: |
+            target/release/rust_w.exe
             target/release/rust-w.exe
-            C:/msys64/ucrt64/bin/libmpv-2.dll
+            C:/msys64/ucrt64/bin/libmpv*.dll
