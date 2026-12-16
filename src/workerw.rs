@@ -9,7 +9,7 @@
 
 use anyhow::{anyhow, Result};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -112,13 +112,14 @@ unsafe extern "system" fn enum_find_workerw(hwnd: HWND, lparam: LPARAM) -> windo
 /// parents it into the WorkerW layer. mpv is pointed at this HWND via `wid`.
 fn create_host_window(worker: HWND) -> Result<HWND> {
     unsafe {
-        let hinstance = GetModuleHandleW(None)?;
+        let hmodule = GetModuleHandleW(None)?;
+        let hinstance: HINSTANCE = hmodule.into();
 
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(host_wndproc),
-            hInstance: hinstance.into(),
+            hInstance: hinstance,
             hbrBackground: HBRUSH(std::ptr::null_mut()),
             lpszClassName: HOST_CLASS,
             ..Default::default()
@@ -140,7 +141,7 @@ fn create_host_window(worker: HWND) -> Result<HWND> {
             height,
             Some(worker),
             None,
-            Some(hinstance.into()),
+            Some(hinstance),
             None,
         )?;
 
