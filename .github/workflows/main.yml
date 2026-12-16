@@ -47,6 +47,10 @@ jobs:
 
       - name: Build
         shell: pwsh
+        env:
+          # Explicit, rather than relying on rustc's PATH-sibling-dir
+          # scanning to find this on its own.
+          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib
         run: cargo build --release --target x86_64-pc-windows-gnu
 
       - name: Bundle runtime DLL next to the exe
