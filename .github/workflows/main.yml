@@ -1,80 +1,113 @@
-name: build
+name: Build Rust-w Windows Release
 
 on:
-  push:
   workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+env:
+  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-L native=C:/mpv-link -L native=C:/msys64/ucrt64/lib"
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-      # GNU toolchain to match mpv's mingw-built import library.
-      - name: Install Rust (windows-gnu target)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-gnu
-
-      # Sets up MSYS2 and keeps the rest of the runner's PATH (rustup/cargo)
-      # visible afterward. We do NOT rely on the `install:` list alone —
-      # see the explicit pacman step below, which is what actually failed
-      # silently before.
-      - name: Set up MSYS2
+      - name: Install MSYS2 and mpv (UCRT64)
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
-          path-type: inherit
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-tools-git
 
-      # Explicit, verifiable install: runs inside the MSYS2 shell, and the
-      # final `test -f` makes the job fail loudly right here if the import
-      # library genuinely isn't on disk, instead of a confusing link error
-      # three steps later.
-      - name: Install libmpv (MSYS2 UCRT64)
-        shell: msys2 {0}
+      - name: Prepare mpv import library and Rust GNU target
+        shell: pwsh
         run: |
-          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
-          test -f /ucrt64/lib/libmpv.dll.a
-          test -f /ucrt64/bin/libmpv-2.dll
+          New-Item -ItemType Directory -Force -Path "C:\mpv-link" | Out-Null
 
-          # pacman can materialize some files as MSYS-style "fake symlinks"
-          # (plain placeholder files) when the runner lacks native
-          # symlink privilege — bash's `test -f` above is satisfied by
-          # that placeholder, but the *native* Windows linker (not an
-          # MSYS program) can't resolve it at that path. Force both files
-          # to be real, dereferenced copies so the native linker sees
-          # actual file content, not a placeholder.
-          cp -L /ucrt64/lib/libmpv.dll.a /tmp/libmpv.dll.a && mv -f /tmp/libmpv.dll.a /ucrt64/lib/libmpv.dll.a
-          cp -L /ucrt64/bin/libmpv-2.dll /tmp/libmpv-2.dll && mv -f /tmp/libmpv-2.dll /ucrt64/bin/libmpv-2.dll
+          $allMpv = Get-ChildItem C:\msys64 -Recurse -Filter "*mpv*" -ErrorAction SilentlyContinue
+          Write-Host "MSYS2 mpv matches: $($allMpv.Count)"
+          $allMpv | Select-Object -First 20 FullName
 
-          # Sanity-check: a real import library is at least a few KB, not
-          # a tiny placeholder — fail loudly here if that's not the case.
-          ls -la /ucrt64/lib/libmpv.dll.a
-          test $(stat -c%s /ucrt64/lib/libmpv.dll.a) -gt 1024
+          $mpvDll = $allMpv | Where-Object { -not $_.PSIsContainer -and $_.Extension -eq ".dll" } | Select-Object -First 1
+          $mpvLib = $allMpv | Where-Object { -not $_.PSIsContainer -and ($_.Name -like "libmpv*.a" -or $_.Name -like "mpv*.lib") } | Select-Object -First 1
 
-      # Put ucrt64/bin on PATH for the *rest of the job* (plain pwsh steps),
-      # so both the linker (-L sibling of bin) and the eventual exe can
-      # find mpv.
-      - name: Add MSYS2 UCRT64 to PATH
-        shell: pwsh
-        run: echo "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if (-not $mpvDll) {
+            Write-Host "Downloading official mpv dev/shared build for Windows x86_64..."
+            $archivePath = "$env:TEMP\mpv-dev.7z"
+            $extractDir = "$env:TEMP\mpv-extracted"
+            New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
 
-      - name: Build
-        shell: pwsh
-        env:
-          # Explicit, rather than relying on rustc's PATH-sibling-dir
-          # scanning to find this on its own.
-          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib
-        run: cargo build --release --target x86_64-pc-windows-gnu
+            $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases" -Headers @{ "User-Agent" = "GitHub-Actions" }
+            $asset = $releases | ForEach-Object { $_.assets } | Where-Object { $_.name -match "mpv-dev-x86_64-.*\.7z$" } | Select-Object -First 1
+            if ($asset) {
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath
 
-      - name: Bundle runtime DLL next to the exe
-        shell: pwsh
-        run: Copy-Item "C:\msys64\ucrt64\bin\libmpv-2.dll" "target\x86_64-pc-windows-gnu\release\"
+              $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+              if (-not $sevenZip) {
+                $candidate = Get-ChildItem "C:\Program Files", "C:\Program Files (x86)", "C:\msys64" -Recurse -Filter "7z.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($candidate) { $sevenZip = $candidate.FullName }
+              }
 
-      - uses: actions/upload-artifact@v4
+              if ($sevenZip) {
+                & $sevenZip x $archivePath "-o$extractDir" -y | Out-Null
+              } else {
+                throw "7z.exe not found on runner"
+              }
+            }
+
+            $mpvDll = Get-ChildItem $extractDir -Recurse -Filter "*mpv*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+            $mpvLib = Get-ChildItem $extractDir -Recurse -Filter "*mpv*.a" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+
+          if ($mpvDll) {
+            Copy-Item $mpvDll.FullName "C:\mpv-link\$($mpvDll.Name)" -Force
+            if (-not $mpvLib -and (Test-Path "C:\msys64\ucrt64\bin\gendef.exe") -and (Test-Path "C:\msys64\ucrt64\bin\dlltool.exe")) {
+              Push-Location "C:\mpv-link"
+              & "C:\msys64\ucrt64\bin\gendef.exe" $mpvDll.FullName
+              $defName = [System.IO.Path]::GetFileNameWithoutExtension($mpvDll.Name) + ".def"
+              if (Test-Path $defName) {
+                & "C:\msys64\ucrt64\bin\dlltool.exe" -d $defName -l libmpv.dll.a -D $mpvDll.Name
+              }
+              Pop-Location
+            }
+          }
+
+          if ($mpvLib) {
+            Copy-Item $mpvLib.FullName "C:\mpv-link\libmpv.dll.a" -Force
+          }
+
+          if (-not (Test-Path "C:\mpv-link\libmpv.dll.a")) {
+            throw "Failed to create C:\mpv-link\libmpv.dll.a"
+          }
+
+          Get-ChildItem "C:\mpv-link" | Select-Object Name, Length
+
+          $cargoBin = "$env:USERPROFILE\.cargo\bin"
+          if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "$env:TEMP\rustup-init.exe"
+            & "$env:TEMP\rustup-init.exe" -y --default-toolchain stable-x86_64-pc-windows-gnu --profile minimal
+          } else {
+            & "$cargoBin\rustup.exe" toolchain install stable-x86_64-pc-windows-gnu
+            & "$cargoBin\rustup.exe" default stable-x86_64-pc-windows-gnu
+          }
+
+          "C:\mpv-link" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
         with:
           name: rust-w-windows
           path: |
-            target\x86_64-pc-windows-gnu\release\rust-w.exe
-            target\x86_64-pc-windows-gnu\release\libmpv-2.dll
+            target/release/rust_w.exe
+            target/release/rust-w.exe
+            target/x86_64-pc-windows-gnu/release/rust_w.exe
+            target/x86_64-pc-windows-gnu/release/rust-w.exe
+            C:/mpv-link/*.dll
