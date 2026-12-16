@@ -1,0 +1,37 @@
+name: Build Rust-w Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install MSYS2 and mpv (UCRT64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-toolchain
+
+      - name: Install Rust GNU target
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu
+          rustup default stable-x86_64-pc-windows-gnu
+          echo "C:\msys64\ucrt64\bin" >> $GITHUB_PATH
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-w-windows
+          path: |
+            target/release/rust-w.exe
+            C:/msys64/ucrt64/bin/libmpv-2.dll
