@@ -17,11 +17,19 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
 
-      - name: Setup Rust GNU toolchain and paths
+      - name: Locate mpv library and setup Rust GNU
         shell: pwsh
         run: |
+          $mpvFiles = Get-ChildItem C:\msys64\ucrt64 -Recurse -Filter "*mpv*" -ErrorAction SilentlyContinue
+          $mpvFiles | Select-Object -First 30 FullName
+
+          $libmpv = Get-ChildItem C:\msys64\ucrt64\lib -Filter "*mpv*" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($libmpv -and -not (Test-Path "C:\msys64\ucrt64\lib\libmpv.dll.a")) {
+            Copy-Item $libmpv.FullName "C:\msys64\ucrt64\lib\libmpv.dll.a" -Force
+          }
+
           $cargoBin = "$env:USERPROFILE\.cargo\bin"
           if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
             Invoke-WebRequest -Uri "https://win.rustup.rs/x86_64" -OutFile "$env:TEMP\rustup-init.exe"
@@ -30,6 +38,7 @@ jobs:
             & "$cargoBin\rustup.exe" toolchain install stable-x86_64-pc-windows-gnu
             & "$cargoBin\rustup.exe" default stable-x86_64-pc-windows-gnu
           }
+
           "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
