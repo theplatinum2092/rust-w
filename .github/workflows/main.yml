@@ -10,16 +10,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # GNU toolchain to match mpv's mingw-built import library.
       - name: Install Rust (windows-gnu target)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-gnu
 
-      # Sets up MSYS2 and keeps the rest of the runner's PATH (rustup/cargo)
-      # visible afterward. We do NOT rely on the `install:` list alone —
-      # see the explicit pacman step below, which is what actually failed
-      # silently before.
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
@@ -27,35 +22,27 @@ jobs:
           update: true
           path-type: inherit
 
-      # Explicit, verifiable install: runs inside the MSYS2 shell, and the
-      # final `test -f` makes the job fail loudly right here if the import
-      # library genuinely isn't on disk, instead of a confusing link error
-      # three steps later.
-      - name: Install libmpv (MSYS2 UCRT64)
+      - name: Install libmpv and verify files (MSYS2 UCRT64)
         shell: msys2 {0}
         run: |
-          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv
-          test -f /ucrt64/lib/libmpv.dll.a
-          test -f /ucrt64/bin/libmpv-2.dll
+          set -e
+          pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-tools-git
 
-          # pacman can materialize some files as MSYS-style "fake symlinks"
-          # (plain placeholder files) when the runner lacks native
-          # symlink privilege — bash's `test -f` above is satisfied by
-          # that placeholder, but the *native* Windows linker (not an
-          # MSYS program) can't resolve it at that path. Force both files
-          # to be real, dereferenced copies so the native linker sees
-          # actual file content, not a placeholder.
+          echo "--- mpv files in /ucrt64 ---"
+          find /ucrt64 -name "*mpv*" -maxdepth 3 || true
+
+          if [ ! -f /ucrt64/lib/libmpv.dll.a ] && [ -f /ucrt64/bin/libmpv-2.dll ]; then
+            cd /ucrt64/lib
+            gendef /ucrt64/bin/libmpv-2.dll
+            dlltool -d libmpv-2.def -l libmpv.dll.a -D libmpv-2.dll
+          fi
+
           cp -L /ucrt64/lib/libmpv.dll.a /tmp/libmpv.dll.a && mv -f /tmp/libmpv.dll.a /ucrt64/lib/libmpv.dll.a
           cp -L /ucrt64/bin/libmpv-2.dll /tmp/libmpv-2.dll && mv -f /tmp/libmpv-2.dll /ucrt64/bin/libmpv-2.dll
 
-          # Sanity-check: a real import library is at least a few KB, not
-          # a tiny placeholder — fail loudly here if that's not the case.
-          ls -la /ucrt64/lib/libmpv.dll.a
+          ls -lh /ucrt64/lib/libmpv.dll.a /ucrt64/bin/libmpv-2.dll
           test $(stat -c%s /ucrt64/lib/libmpv.dll.a) -gt 1024
 
-      # Put ucrt64/bin on PATH for the *rest of the job* (plain pwsh steps),
-      # so both the linker (-L sibling of bin) and the eventual exe can
-      # find mpv.
       - name: Add MSYS2 UCRT64 to PATH
         shell: pwsh
         run: echo "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
@@ -63,8 +50,6 @@ jobs:
       - name: Build
         shell: pwsh
         env:
-          # Explicit, rather than relying on rustc's PATH-sibling-dir
-          # scanning to find this on its own.
           RUSTFLAGS: -L native=C:\msys64\ucrt64\lib
         run: cargo build --release --target x86_64-pc-windows-gnu
 
