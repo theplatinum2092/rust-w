@@ -19,20 +19,32 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-tools-git
 
-      - name: Generate libmpv import library and setup Rust GNU
+      - name: Search mpv files and prepare import lib
         shell: pwsh
         run: |
-          $mpvDll = Get-ChildItem C:\msys64\ucrt64\bin -Filter "libmpv*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $mpvDll) {
-            throw "libmpv DLL not found in C:\msys64\ucrt64\bin"
-          }
-          Write-Host "Found mpv DLL: $($mpvDll.FullName)"
+          $allMpv = Get-ChildItem C:\msys64 -Recurse -Filter "*mpv*" -ErrorAction SilentlyContinue
+          Write-Host "--- Found mpv items in C:\msys64 ---"
+          $allMpv | ForEach-Object { Write-Host $_.FullName }
 
-          Push-Location C:\msys64\ucrt64\lib
-          & "C:\msys64\ucrt64\bin\gendef.exe" $mpvDll.FullName
-          $defName = [System.IO.Path]::GetFileNameWithoutExtension($mpvDll.Name) + ".def"
-          & "C:\msys64\ucrt64\bin\dlltool.exe" -d $defName -l libmpv.dll.a -D $mpvDll.Name
-          Pop-Location
+          $mpvDll = $allMpv | Where-Object { -not $_.PSIsContainer -and $_.Extension -eq ".dll" } | Select-Object -First 1
+          $mpvLib = $allMpv | Where-Object { -not $_.PSIsContainer -and ($_.Name -like "libmpv*.a" -or $_.Name -like "mpv*.lib") } | Select-Object -First 1
+
+          New-Item -ItemType Directory -Force -Path "C:\mpv-link" | Out-Null
+          if ($mpvDll) {
+            Copy-Item $mpvDll.FullName "C:\mpv-link\$($mpvDll.Name)" -Force
+            if (-not $mpvLib) {
+              Push-Location "C:\mpv-link"
+              & "C:\msys64\ucrt64\bin\gendef.exe" $mpvDll.FullName
+              $defName = [System.IO.Path]::GetFileNameWithoutExtension($mpvDll.Name) + ".def"
+              if (Test-Path $defName) {
+                & "C:\msys64\ucrt64\bin\dlltool.exe" -d $defName -l libmpv.dll.a -D $mpvDll.Name
+              }
+              Pop-Location
+            }
+          }
+          if ($mpvLib) {
+            Copy-Item $mpvLib.FullName "C:\mpv-link\libmpv.dll.a" -Force
+          }
 
           $cargoBin = "$env:USERPROFILE\.cargo\bin"
           if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
@@ -43,12 +55,13 @@ jobs:
             & "$cargoBin\rustup.exe" default stable-x86_64-pc-windows-gnu
           }
 
+          "C:\mpv-link" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "C:\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           "$cargoBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Build release binary
         env:
-          RUSTFLAGS: -L native=C:\msys64\ucrt64\lib -L native=C:\msys64\ucrt64\bin
+          RUSTFLAGS: -L native=C:\mpv-link -L native=C:\msys64\ucrt64\lib -L native=C:\msys64\ucrt64\bin
         run: cargo build --release
 
       - name: Upload EXE artifact
@@ -58,4 +71,5 @@ jobs:
           path: |
             target/release/rust_w.exe
             target/release/rust-w.exe
+            C:/mpv-link/*.dll
             C:/msys64/ucrt64/bin/libmpv*.dll
