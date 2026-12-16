@@ -17,18 +17,22 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+          install: mingw-w64-ucrt-x86_64-mpv mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-tools-git
 
-      - name: Locate mpv library and setup Rust GNU
+      - name: Generate libmpv import library and setup Rust GNU
         shell: pwsh
         run: |
-          $mpvFiles = Get-ChildItem C:\msys64\ucrt64 -Recurse -Filter "*mpv*" -ErrorAction SilentlyContinue
-          $mpvFiles | Select-Object -First 30 FullName
-
-          $libmpv = Get-ChildItem C:\msys64\ucrt64\lib -Filter "*mpv*" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($libmpv -and -not (Test-Path "C:\msys64\ucrt64\lib\libmpv.dll.a")) {
-            Copy-Item $libmpv.FullName "C:\msys64\ucrt64\lib\libmpv.dll.a" -Force
+          $mpvDll = Get-ChildItem C:\msys64\ucrt64\bin -Filter "libmpv*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $mpvDll) {
+            throw "libmpv DLL not found in C:\msys64\ucrt64\bin"
           }
+          Write-Host "Found mpv DLL: $($mpvDll.FullName)"
+
+          Push-Location C:\msys64\ucrt64\lib
+          & "C:\msys64\ucrt64\bin\gendef.exe" $mpvDll.FullName
+          $defName = [System.IO.Path]::GetFileNameWithoutExtension($mpvDll.Name) + ".def"
+          & "C:\msys64\ucrt64\bin\dlltool.exe" -d $defName -l libmpv.dll.a -D $mpvDll.Name
+          Pop-Location
 
           $cargoBin = "$env:USERPROFILE\.cargo\bin"
           if (-not (Get-Command rustup -ErrorAction SilentlyContinue)) {
